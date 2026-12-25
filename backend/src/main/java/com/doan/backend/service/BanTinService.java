@@ -13,6 +13,7 @@ import com.doan.backend.repository.TaiXeRepository;
 import com.doan.backend.repository.XeRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -27,6 +28,7 @@ public class BanTinService {
     private final TaiXeService taiXeService;
     private final BaoGiaRepository baoGiaRepo;
 
+    @Transactional(readOnly = true)
     public List<Map<String, Object>> getBanTinPhuHop(TaiKhoan currentUser, BanTinFilterRequest filter) {
         if (!Integer.valueOf(2).equals(currentUser.getNhomNguoiDung().getMaNhom())) {
             throw new ForbiddenException("Chỉ Tài xế mới được xem Bản tin đơn hàng!");
@@ -37,7 +39,9 @@ public class BanTinService {
             throw new ForbiddenException("Hồ sơ tài xế chưa được duyệt (trạng thái: " + tx.getTrangThaiDuyet() + ")!");
         }
 
-        List<Xe> myVehicles = xeRepo.findByTaiXe_MaTX(tx.getMaTX());
+        List<Xe> myVehicles = xeRepo.findByTaiXe_MaTX(tx.getMaTX()).stream()
+                .filter(taiXeService::isXeDuDieuKienHoatDong)
+                .toList();
         if (myVehicles.isEmpty()) {
             return List.of();
         }
@@ -47,8 +51,7 @@ public class BanTinService {
                 .max(Comparator.naturalOrder())
                 .orElse(BigDecimal.ZERO);
 
-        List<BaiDang> posts = baiDangRepo
-                .findByTrangThaiAndKhoiLuongKgLessThanEqualOrderByNgayDangDesc("Đã duyệt", maxKg);
+        List<BaiDang> posts = baiDangRepo.findBanTin("Đã duyệt", maxKg);
 
         List<Map<String, Object>> result = new ArrayList<>();
         for (BaiDang bd : posts) {
@@ -84,9 +87,13 @@ public class BanTinService {
             }
 
             List<Map<String, Object>> xePhuHop = myVehicles.stream()
-                    .filter(x -> x.getTaiTrongKg().compareTo(bd.getKhoiLuongKg()) >= 0)
+                    .filter(x -> x.getLoaiXe().getMaLoaiXe().equals(bd.getLoaiXe().getMaLoaiXe())
+                            && x.getTaiTrongKg().compareTo(bd.getKhoiLuongKg()) >= 0)
                     .map(taiXeService::toXeDto)
                     .toList();
+            if (xePhuHop.isEmpty()) {
+                continue;
+            }
 
             Map<String, Object> dto = new LinkedHashMap<>(baiDangService.toBaiDangDto(bd));
             dto.put("xePhuHop", xePhuHop);
